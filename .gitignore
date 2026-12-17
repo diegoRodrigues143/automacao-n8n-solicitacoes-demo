@@ -1,0 +1,8 @@
+node_modules/
+.env
+dados/
+*.db
+.n8n/
+n8n/*.local.json
+_backup-*/
+!.env.example

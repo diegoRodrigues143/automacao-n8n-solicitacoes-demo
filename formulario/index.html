@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solicitar atendimento · Clima Norte (demonstração)</title>
+<style>
+  :root { --tinta:#14231f; --fundo:#f4f1ea; --cartao:#fffdf8; --acento:#1f6f5c; --erro:#b3261e; --linha:#d9d3c5; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui, "Segoe UI", sans-serif; color:var(--tinta); background:var(--fundo); }
+  .faixa { background:#e7e1d3; font-size:13px; text-align:center; padding:6px; }
+  main { max-width:620px; margin:40px auto; padding:0 20px; }
+  h1 { font-size:28px; margin:0 0 6px; letter-spacing:-.01em; }
+  p.sub { margin:0 0 28px; color:#4a5a55; }
+  form { background:var(--cartao); border:1px solid var(--linha); border-radius:14px; padding:28px; display:grid; gap:18px; }
+  label { display:grid; gap:6px; font-weight:600; font-size:14px; }
+  input, select, textarea { font:inherit; padding:11px 12px; border:1px solid var(--linha); border-radius:9px; background:#fff; }
+  input:focus, select:focus, textarea:focus { outline:2px solid var(--acento); outline-offset:1px; border-color:transparent; }
+  textarea { min-height:120px; resize:vertical; }
+  .duas { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  @media (max-width:560px){ .duas { grid-template-columns:1fr; } main { margin:24px auto; } form { padding:20px; } }
+  .msg-campo { color:var(--erro); font-weight:500; font-size:13px; min-height:0; }
+  [aria-invalid="true"] { border-color:var(--erro); }
+  button { font:inherit; font-weight:700; padding:13px; border:0; border-radius:10px; background:var(--acento); color:#fff; cursor:pointer; }
+  button[disabled] { opacity:.6; cursor:wait; }
+  .aviso { border-radius:10px; padding:14px 16px; display:none; }
+  .aviso.ok { display:block; background:#e3f1ec; border:1px solid #9cc9b9; }
+  .aviso.falha { display:block; background:#fbe9e7; border:1px solid #e6b0aa; }
+</style>
+</head>
+<body>
+<div class="faixa">Empresa fictícia — demonstração técnica de automação</div>
+<main>
+  <h1>Solicitar atendimento</h1>
+  <p class="sub">Conte o que precisa. Você recebe um protocolo na hora e a confirmação por e-mail.</p>
+  <form id="f" novalidate>
+    <div class="duas">
+      <label>Nome<input name="nome" autocomplete="name" required><span class="msg-campo" data-para="nome"></span></label>
+      <label>Telefone (opcional)<input name="telefone" autocomplete="tel" inputmode="tel"></label>
+    </div>
+    <label>E-mail<input name="email" type="email" autocomplete="email" required><span class="msg-campo" data-para="email"></span></label>
+    <label>Tipo de pedido
+      <select name="tipo" required>
+        <option value="">Escolha…</option>
+        <option value="orcamento">Orçamento</option>
+        <option value="manutencao">Manutenção</option>
+        <option value="suporte">Suporte</option>
+        <option value="reclamacao">Reclamação</option>
+        <option value="outro">Outro</option>
+      </select><span class="msg-campo" data-para="tipo"></span>
+    </label>
+    <label>Descrição<textarea name="descricao" required placeholder="Ex.: o ar-condicionado da sala de reuniões parou de gelar ontem."></textarea><span class="msg-campo" data-para="descricao"></span></label>
+    <button id="enviar">Enviar solicitação</button>
+    <div id="aviso" class="aviso" role="status" aria-live="polite"></div>
+  </form>
+</main>
+<script>
+const WEBHOOK = "http://localhost:5678/webhook/solicitacao";
+const MENSAGENS = { nome:"Informe seu nome.", email:"Informe um e-mail válido.", tipo:"Escolha o tipo de pedido.", descricao:"Descreva com pelo menos 10 caracteres." };
+const f = document.getElementById("f"), aviso = document.getElementById("aviso"), botao = document.getElementById("enviar");
+
+function marcarErros(campos) {
+  document.querySelectorAll(".msg-campo").forEach(s => s.textContent = "");
+  f.querySelectorAll("[aria-invalid]").forEach(e => e.removeAttribute("aria-invalid"));
+  campos.forEach(c => {
+    const s = document.querySelector(`[data-para="${c}"]`); if (s) s.textContent = MENSAGENS[c] || "Campo inválido.";
+    const e = f.elements[c]; if (e) e.setAttribute("aria-invalid", "true");
+  });
+  if (campos.length && f.elements[campos[0]]) f.elements[campos[0]].focus();
+}
+
+f.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  aviso.className = "aviso"; botao.disabled = true; botao.textContent = "Enviando…";
+  const dados = Object.fromEntries(new FormData(f));
+  try {
+    const r = await fetch(WEBHOOK, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(dados) });
+    const corpo = await r.json().catch(() => ({}));
+    if (r.status === 422) { marcarErros(corpo.campos || []); return; }
+    marcarErros([]);
+    if (r.ok) {
+      aviso.className = "aviso ok";
+      aviso.textContent = corpo.mensagem || "Solicitação recebida.";
+      if (r.status === 201) f.reset();
+    } else throw new Error("status " + r.status);
+  } catch (e) {
+    aviso.className = "aviso falha";
+    aviso.textContent = "Não conseguimos enviar agora. Tente de novo em alguns minutos ou ligue para a nossa central.";
+  } finally { botao.disabled = false; botao.textContent = "Enviar solicitação"; }
+});
+</script>
+</body>
+</html>

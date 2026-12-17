@@ -1,0 +1,333 @@
+{
+  "id": "CentralSolicit01",
+  "name": "Central de Solicitações",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "AlertaFalhas0001"
+  },
+  "nodes": [
+    {
+      "id": "a1",
+      "name": "Formulário (webhook)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "5b0e8f1e-6a4b-4c1e-9d9e-solicitacao01",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "solicitacao",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      }
+    },
+    {
+      "id": "a2",
+      "name": "Validar e classificar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Valida, normaliza e define prioridade e prazo de resposta.\nconst b = $input.first().json.body || {};\nconst txt = (v) => (v === undefined || v === null ? '' : String(v)).trim();\nconst d = { nome: txt(b.nome), email: txt(b.email).toLowerCase(), telefone: txt(b.telefone) || null, tipo: txt(b.tipo), descricao: txt(b.descricao) };\nconst TIPOS = ['orcamento', 'suporte', 'manutencao', 'reclamacao', 'outro'];\nconst campos = [];\nif (d.nome.length < 2) campos.push('nome');\nif (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(d.email)) campos.push('email');\nif (!TIPOS.includes(d.tipo)) campos.push('tipo');\nif (d.descricao.length < 10) campos.push('descricao');\nif (d.descricao.length > 3000) campos.push('descricao');\n\nconst URGENTE = /(urgente|parad[oa]|parou|n[aã]o liga|sem funcionar|vazament|queimad|cheiro de queimado|fa[ií]sca)/i;\nlet prioridade = 'baixa';\n// Pedidos do agente de IA (origem 'chat') já trazem urgente=true quando há risco ou aparelho parado.\nif (d.tipo === 'reclamacao' || b.urgente === true || URGENTE.test(d.descricao)) prioridade = 'alta';\nelse if (d.tipo === 'manutencao' || d.tipo === 'suporte') prioridade = 'media';\nconst HORAS = { alta: 4, media: 24, baixa: 72 };\nconst prazo = new Date(Date.now() + HORAS[prioridade] * 3600e3);\n\nreturn [{ json: {\n  valido: campos.length === 0,\n  campos: [...new Set(campos)],\n  dados: { ...d, prioridade, prazo_resposta: prazo.toISOString(), origem: b.origem === 'chat' ? 'chat' : 'formulario',\n    // id_externo vindo do chat = chave de idempotência da conversa (repetição não duplica na API).\n    id_externo: /^chat-[a-f0-9]{16,64}$/.test(txt(b.id_externo)) ? txt(b.id_externo) : 'n8n-' + $execution.id },\n  prazo_texto: prazo.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })\n} }];"
+      }
+    },
+    {
+      "id": "a3",
+      "name": "Dados válidos?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.valido }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a4",
+      "name": "Responder 422 (dados inválidos)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        480
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ erro: 'dados_invalidos', campos: $json.campos }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      }
+    },
+    {
+      "id": "a5",
+      "name": "Registrar na API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "CredApiSolic001",
+          "name": "API Solicitações (token)"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:4100/api/solicitacoes",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.dados) }}",
+        "options": {
+          "timeout": 5000
+        }
+      }
+    },
+    {
+      "id": "a6",
+      "name": "Avisar equipe",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        880,
+        100
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "smtp": {
+          "id": "CredSmtpTeste01",
+          "name": "SMTP de teste (MailDev)"
+        }
+      },
+      "parameters": {
+        "fromEmail": "automacao@climanorte.test",
+        "toEmail": "equipe@climanorte.test",
+        "subject": "=[{{ $json.prioridade.toUpperCase() }}] Nova solicitação {{ $json.protocolo }} — {{ ({orcamento:'Orçamento',suporte:'Suporte',manutencao:'Manutenção',reclamacao:'Reclamação',outro:'Outro'})[$json.tipo] }}",
+        "emailFormat": "html",
+        "html": "=<h2>Nova solicitação {{ $json.protocolo }}</h2><p><b>Prioridade:</b> {{ $json.prioridade }} · <b>Responder até:</b> {{ $('Validar e classificar').item.json.prazo_texto }}</p><p><b>Cliente:</b> {{ $json.nome }} &lt;{{ $json.email }}&gt; {{ $json.telefone || '' }}</p><p><b>Tipo:</b> {{ ({orcamento:'Orçamento',suporte:'Suporte',manutencao:'Manutenção',reclamacao:'Reclamação',outro:'Outro'})[$json.tipo] }}</p><p>{{ $json.descricao }}</p><p><a href=\"http://127.0.0.1:4100/painel\">Abrir painel</a></p>",
+        "options": {
+          "appendAttribution": false
+        }
+      }
+    },
+    {
+      "id": "a7",
+      "name": "Confirmar ao cliente",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1100,
+        100
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "smtp": {
+          "id": "CredSmtpTeste01",
+          "name": "SMTP de teste (MailDev)"
+        }
+      },
+      "parameters": {
+        "fromEmail": "atendimento@climanorte.test",
+        "toEmail": "={{ $('Registrar na API').item.json.email }}",
+        "subject": "=Recebemos sua solicitação — protocolo {{ $('Registrar na API').item.json.protocolo }}",
+        "emailFormat": "html",
+        "html": "=<p>Olá, {{ $('Registrar na API').item.json.nome.split(' ')[0] }}.</p><p>Recebemos sua solicitação. Protocolo: <b>{{ $('Registrar na API').item.json.protocolo }}</b>.</p><p>Nossa equipe responde até {{ $('Validar e classificar').item.json.prazo_texto }}.</p><p>— Clima Norte (empresa fictícia de demonstração)</p>",
+        "options": {
+          "appendAttribution": false
+        }
+      }
+    },
+    {
+      "id": "a8",
+      "name": "Responder 201 (protocolo)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ protocolo: $('Registrar na API').item.json.protocolo, mensagem: 'Solicitação recebida. Protocolo ' + $('Registrar na API').item.json.protocolo + '. Respondemos até ' + $('Validar e classificar').item.json.prazo_texto + '.' }) }}",
+        "options": {
+          "responseCode": 201
+        }
+      }
+    },
+    {
+      "id": "a9",
+      "name": "Alerta: API fora do ar",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        880,
+        320
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "CredSmtpTeste01",
+          "name": "SMTP de teste (MailDev)"
+        }
+      },
+      "parameters": {
+        "fromEmail": "automacao@climanorte.test",
+        "toEmail": "equipe@climanorte.test",
+        "subject": "=⚠ Solicitação NÃO registrada (API indisponível) — registrar manualmente",
+        "emailFormat": "html",
+        "html": "=<p>A API não respondeu depois de 3 tentativas. Nada se perdeu: os dados estão abaixo para registro manual.</p><pre>{{ JSON.stringify($('Validar e classificar').item.json.dados, null, 2) }}</pre><p>Erro: {{ $json.error ? ($json.error.message || JSON.stringify($json.error)) : 'sem detalhe' }}</p>",
+        "options": {
+          "appendAttribution": false
+        }
+      }
+    },
+    {
+      "id": "a10",
+      "name": "Responder 202 (contingência)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        320
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ protocolo: null, mensagem: 'Recebemos sua solicitação. Nosso sistema está instável e a equipe vai registrá-la manualmente; você receberá o protocolo por e-mail.' }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Formulário (webhook)": {
+      "main": [
+        [
+          {
+            "node": "Validar e classificar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar e classificar": {
+      "main": [
+        [
+          {
+            "node": "Dados válidos?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dados válidos?": {
+      "main": [
+        [
+          {
+            "node": "Registrar na API",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder 422 (dados inválidos)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Registrar na API": {
+      "main": [
+        [
+          {
+            "node": "Avisar equipe",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alerta: API fora do ar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Avisar equipe": {
+      "main": [
+        [
+          {
+            "node": "Confirmar ao cliente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirmar ao cliente": {
+      "main": [
+        [
+          {
+            "node": "Responder 201 (protocolo)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alerta: API fora do ar": {
+      "main": [
+        [
+          {
+            "node": "Responder 202 (contingência)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {}
+}

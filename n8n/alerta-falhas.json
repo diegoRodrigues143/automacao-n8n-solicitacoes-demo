@@ -1,0 +1,61 @@
+{
+  "id": "AlertaFalhas0001",
+  "name": "Alerta de falhas (error workflow)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "e1",
+      "name": "Quando um fluxo falhar",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e2",
+      "name": "Avisar responsável técnico",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        0
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "CredSmtpTeste01",
+          "name": "SMTP de teste (MailDev)"
+        }
+      },
+      "parameters": {
+        "fromEmail": "automacao@climanorte.test",
+        "toEmail": "ti@climanorte.test",
+        "subject": "=Falha no fluxo \"{{ $json.workflow.name }}\"",
+        "emailFormat": "html",
+        "html": "=<p><b>Fluxo:</b> {{ $json.workflow.name }}</p><p><b>Etapa:</b> {{ $json.execution.lastNodeExecuted }}</p><p><b>Erro:</b> {{ $json.execution.error.message }}</p><p><b>Execução:</b> {{ $json.execution.id }} — {{ $json.execution.url }}</p>",
+        "options": {
+          "appendAttribution": false
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Quando um fluxo falhar": {
+      "main": [
+        [
+          {
+            "node": "Avisar responsável técnico",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {}
+}
